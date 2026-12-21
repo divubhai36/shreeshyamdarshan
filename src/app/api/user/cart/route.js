@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { decrypt } from "@/lib/session";
 import prisma from "@/lib/prisma";
-import { roundToTwo } from "@/lib/utils";
+import { getEffectiveProductPrice } from "@/lib/utils";
 
 export async function GET() {
   try {
@@ -16,19 +16,25 @@ export async function GET() {
 
     const cartItems = await prisma.cartItem.findMany({
       where: { wholesalerId: session.userId },
-      include: { product: true },
+      include: { product: { include: { category: true } } },
     });
 
-    // Map to include product info and flattened quantity/variant
-    const mappedCart = cartItems.map(item => ({
-      ...item.product,
-      id: item.productId,
-      quantity: item.quantity,
-      variantName: item.variantName === "BASE" ? null : item.variantName,
-      price: item.price, 
-      originalPrice: item.originalPrice || item.price,
-      image: item.product.images[0] || "/images/hero.webp"
-    }));
+    // Map to include product info, category name, and authoritative pricing
+    const mappedCart = cartItems.map((item) => {
+      const normalizedVariant = item.variantName === "BASE" ? null : item.variantName;
+      const { price, originalPrice } = getEffectiveProductPrice(item.product, normalizedVariant);
+      return {
+        ...item.product,
+        id: item.productId,
+        productId: item.product.productId,
+        category: item.product.category?.name || "Unknown",
+        quantity: item.quantity,
+        variantName: normalizedVariant,
+        price,
+        originalPrice,
+        image: item.product.images?.[0] || "/images/hero.webp"
+      };
+    });
 
     return NextResponse.json({ success: true, cart: mappedCart });
   } catch (error) {
@@ -48,26 +54,37 @@ export async function POST(req) {
     }
 
     const body = await req.json();
-    const { productId, quantity, variantName, price, originalPrice, action } = body;
+    const { productId, quantity, variantName, action } = body;
     const vName = variantName || "BASE";
-    const numPrice = roundToTwo(price) || 0;
-    const numOriginalPrice = originalPrice ? roundToTwo(originalPrice) : null;
-    const numQuantity = parseInt(quantity) || 0;
+    const numQuantity = parseInt(quantity, 10) || 0;
 
     // Handle "BULK_ADD" action from multiple variant selection
     if (action === "BULK_ADD") {
       const { items } = body;
+      if (!Array.isArray(items) || items.length === 0) {
+        return NextResponse.json({ error: "Items array is required" }, { status: 400 });
+      }
+      const ids = [...new Set(items.map((it) => it.productId).filter(Boolean))];
+      const dbProducts = await prisma.product.findMany({ where: { id: { in: ids } } });
+      const productMap = new Map(dbProducts.map((p) => [p.id, p]));
+
       for (const item of items) {
-        const itemPrice = roundToTwo(item.price) || 0;
-        const itemOriginalPrice = item.originalPrice ? roundToTwo(item.originalPrice) : null;
-        const itemQty = parseInt(item.quantity) || 0;
+        const dbProduct = productMap.get(item.productId);
+        const itemQty = parseInt(item.quantity, 10) || 0;
+        if (!dbProduct || itemQty <= 0) continue;
+
+        const itemVariant = item.variantName || "BASE";
+        const { price: itemPrice, originalPrice: itemOriginalPrice } = getEffectiveProductPrice(
+          dbProduct,
+          itemVariant === "BASE" ? null : itemVariant
+        );
 
         await prisma.cartItem.upsert({
           where: {
             wholesalerId_productId_variantName: {
               wholesalerId: session.userId,
               productId: item.productId,
-              variantName: item.variantName || "BASE",
+              variantName: itemVariant,
             },
           },
           update: {
@@ -79,7 +96,7 @@ export async function POST(req) {
             wholesalerId: session.userId,
             productId: item.productId,
             quantity: itemQty,
-            variantName: item.variantName || "BASE",
+            variantName: itemVariant,
             price: itemPrice,
             originalPrice: itemOriginalPrice
           },
@@ -96,7 +113,7 @@ export async function POST(req) {
       return NextResponse.json({ success: true, message: "Cart cleared" });
     }
 
-    if (!productId && action !== "CLEAR_CART") {
+    if (!productId) {
       return NextResponse.json({ error: "Product ID is required" }, { status: 400 });
     }
 
@@ -112,7 +129,17 @@ export async function POST(req) {
       return NextResponse.json({ success: true, message: "Item removed" });
     }
 
-    // Upsert logic for adding/updating (This is for absolute quantity updates)
+    const dbProduct = await prisma.product.findUnique({ where: { id: productId } });
+    if (!dbProduct) {
+      return NextResponse.json({ error: "Product not found" }, { status: 404 });
+    }
+
+    const { price: numPrice, originalPrice: numOriginalPrice } = getEffectiveProductPrice(
+      dbProduct,
+      vName === "BASE" ? null : vName
+    );
+
+    // Upsert logic for adding/updating (absolute quantity updates)
     await prisma.cartItem.upsert({
       where: {
         wholesalerId_productId_variantName: {

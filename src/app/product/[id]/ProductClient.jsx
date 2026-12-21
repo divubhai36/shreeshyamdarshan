@@ -9,7 +9,7 @@ import Slider from "react-slick";
 import "slick-carousel/slick/slick.css";
 import "slick-carousel/slick/slick-theme.css";
 import { toast } from "react-hot-toast";
-import { roundToTwo } from "@/lib/utils";
+import { getEffectiveProductPrice, roundToTwo } from "@/lib/utils";
 import { useAnalytics } from "@/hooks/useAnalytics";
 
 // Replacing old fallback with global SmartImage
@@ -71,16 +71,8 @@ export default function ProductClient({ product, navCategory, subCategory, inner
 
       if (diff !== 0) {
         changeDetected = true;
-        // Find prices
-        const basePrice = product.isOfferProduct ? product.offerPrice : product.price;
-        const variantObj = product.variants?.find(v => v.name === vName);
-        const rawItemPrice = variantObj ? variantObj.price : basePrice;
-
-        const finalItemPrice = product.isOfferProduct
-          ? roundToTwo(rawItemPrice * (1 - (product.discountPercent || 0) / 100))
-          : roundToTwo(rawItemPrice);
-
-        const originalPrice = variantObj?.price || product.price;
+        // Find authoritative prices (avoids double-discounting offerPrice)
+        const { price: finalItemPrice, originalPrice } = getEffectiveProductPrice(product, vNameInCart);
 
         if (actualNewQty <= 0) {
           if (existingInCart) removeFromCart(product.id, vNameInCart);
@@ -904,10 +896,8 @@ export default function ProductClient({ product, navCategory, subCategory, inner
                       const qty = variantQuantities[v.name] || 0;
                       const unitMultiplier = product.unit?.toUpperCase() === "DOZEN" ? 12 : 1;
 
-                      const originalP = parseFloat(v.price || 0);
-                      const basePrice = product.isOfferProduct
-                        ? (originalP * (1 - (product.discountPercent || 0) / 100))
-                        : originalP;
+                      const vNameInCart = v.name === product.name ? null : v.name;
+                      const { price: basePrice, originalPrice: originalP } = getEffectiveProductPrice(product, vNameInCart);
 
                       const hasDiscount = product.isOfferProduct && originalP > basePrice;
 
@@ -978,10 +968,10 @@ export default function ProductClient({ product, navCategory, subCategory, inner
                                 <p className="font-bold text-brand-primary text-sm sm:text-lg tracking-tighter leading-none">Price on Request</p>
                               ) : (
                                 <>
-                                  {product.isOfferProduct && qty > 0 && (
-                                    <span className="text-[8px] sm:text-base font-bold text-brand-primary/10 line-through leading-none mb-0.5">₹{(qty * unitMultiplier * v.price).toLocaleString()}</span>
+                                  {hasDiscount && qty > 0 && (
+                                    <span className="text-[8px] sm:text-base font-bold text-brand-primary/10 line-through leading-none mb-0.5">₹{roundToTwo(qty * unitMultiplier * originalP).toLocaleString()}</span>
                                   )}
-                                  <p className="font-bold text-brand-primary text-sm sm:text-2xl tracking-tighter leading-none">₹{(qty * unitMultiplier * basePrice).toLocaleString()}</p>
+                                  <p className="font-bold text-brand-primary text-sm sm:text-2xl tracking-tighter leading-none">₹{roundToTwo(qty * unitMultiplier * basePrice).toLocaleString()}</p>
                                 </>
                               )}
                             </div>
@@ -999,32 +989,29 @@ export default function ProductClient({ product, navCategory, subCategory, inner
                       <p className="text-[8px] sm:text-[10px] font-black text-brand-primary/30 uppercase tracking-[0.3em] mb-0.5">Total Order Amount</p>
                       <div className="flex flex-col">
                         <p className="text-xl sm:text-4xl font-bold text-brand-primary tracking-tighter">
-                          {Object.entries(variantQuantities).reduce((acc, [vName, qty]) => {
-                            const v = (product.variants || []).find(v => v.name === vName) || { price: product.price };
-                            const basePrice = product.isOfferProduct
-                              ? (v.price * (1 - (product.discountPercent || 0) / 100))
-                              : v.price;
+                          {roundToTwo(Object.entries(variantQuantities).reduce((acc, [vName, qty]) => {
+                            const vNameInCart = vName === product.name ? null : vName;
+                            const { price: basePrice } = getEffectiveProductPrice(product, vNameInCart);
                             const multiplier = product.unit?.toUpperCase() === "DOZEN" ? 12 : 1;
                             return acc + (qty * multiplier * basePrice);
-                          }, 0) === 0 ? (
+                          }, 0)) === 0 ? (
                             "Price on Request"
                           ) : (
                             <>
-                              ₹{Object.entries(variantQuantities).reduce((acc, [vName, qty]) => {
-                                const v = (product.variants || []).find(v => v.name === vName) || { price: product.price };
-                                const basePrice = product.isOfferProduct
-                                  ? (v.price * (1 - (product.discountPercent || 0) / 100))
-                                  : v.price;
+                              ₹{roundToTwo(Object.entries(variantQuantities).reduce((acc, [vName, qty]) => {
+                                const vNameInCart = vName === product.name ? null : vName;
+                                const { price: basePrice } = getEffectiveProductPrice(product, vNameInCart);
                                 const multiplier = product.unit?.toUpperCase() === "DOZEN" ? 12 : 1;
                                 return acc + (qty * multiplier * basePrice);
-                              }, 0).toLocaleString()}
+                              }, 0)).toLocaleString()}
                               {product.isOfferProduct && Object.values(variantQuantities).some(q => q > 0) && (
                                 <span className="text-xs sm:text-xl font-bold text-brand-primary/20 line-through ml-3">
-                                  ₹{Object.entries(variantQuantities).reduce((acc, [vName, qty]) => {
-                                    const v = (product.variants || []).find(v => v.name === vName) || { price: product.price };
+                                  ₹{roundToTwo(Object.entries(variantQuantities).reduce((acc, [vName, qty]) => {
+                                    const vNameInCart = vName === product.name ? null : vName;
+                                    const { originalPrice: originalP } = getEffectiveProductPrice(product, vNameInCart);
                                     const multiplier = product.unit?.toUpperCase() === "DOZEN" ? 12 : 1;
-                                    return acc + (qty * multiplier * v.price);
-                                  }, 0).toLocaleString()}
+                                    return acc + (qty * multiplier * originalP);
+                                  }, 0)).toLocaleString()}
                                 </span>
                               )}
                             </>

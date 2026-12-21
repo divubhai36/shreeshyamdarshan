@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { decrypt } from "@/lib/session";
 import prisma from "@/lib/prisma";
-import { roundToTwo } from "@/lib/utils";
+import { checkRateLimit } from "@/lib/rateLimit";
+import { getEffectiveProductPrice, roundToTwo } from "@/lib/utils";
 
 export async function POST(req) {
   try {
@@ -15,53 +16,90 @@ export async function POST(req) {
     }
 
     const ip = req.headers.get('x-forwarded-for')?.split(',')[0] || '0.0.0.0';
-    
+
     // Rate Limit: 50 orders per hour (Safe for wholesalers)
     const { allowed } = await checkRateLimit(ip, 'order', 50);
     if (!allowed) {
-        return NextResponse.json({ 
-            error: "Too many orders in a short time. Please wait a moment." 
-        }, { status: 429 });
+      return NextResponse.json({
+        error: "Too many orders in a short time. Please wait a moment."
+      }, { status: 429 });
     }
 
-    const { items, totalAmount } = await req.json();
+    const { items } = await req.json();
 
-    if (!items || items.length === 0) {
+    if (!Array.isArray(items) || items.length === 0) {
       return NextResponse.json({ error: "Cannot process empty registry" }, { status: 400 });
     }
 
-    // Calculate original total from items
-    const originalTotal = roundToTwo(items.reduce((acc, it) => acc + (it.originalPrice || it.price) * it.quantity, 0));
+    const productIds = [...new Set(items.map((item) => item.id).filter(Boolean))];
+    if (productIds.length === 0) {
+      return NextResponse.json({ error: "Invalid cart items" }, { status: 400 });
+    }
+
+    const dbProducts = await prisma.product.findMany({
+      where: { id: { in: productIds } }
+    });
+    const productMap = new Map(dbProducts.map((p) => [p.id, p]));
+
+    const validatedItems = [];
+    for (const item of items) {
+      const dbProduct = productMap.get(item.id);
+      const quantity = parseInt(item.quantity, 10);
+      if (!dbProduct || !Number.isFinite(quantity) || quantity <= 0) {
+        return NextResponse.json({ error: "Invalid product or quantity in cart" }, { status: 400 });
+      }
+      const normalizedVariant =
+        item.variantName && item.variantName !== "BASE" && item.variantName !== "Base"
+          ? item.variantName
+          : null;
+      const { price, originalPrice } = getEffectiveProductPrice(dbProduct, normalizedVariant);
+      validatedItems.push({
+        productId: dbProduct.id,
+        quantity,
+        price,
+        originalPrice,
+        variantName: normalizedVariant,
+      });
+    }
+
+    const computedTotal = roundToTwo(
+      validatedItems.reduce((acc, it) => acc + it.price * it.quantity, 0)
+    );
+    const originalTotal = roundToTwo(
+      validatedItems.reduce((acc, it) => acc + it.originalPrice * it.quantity, 0)
+    );
 
     const newOrder = await prisma.$transaction(async (tx) => {
-      // 1. Get current count to determine next sequence
-      const orderCount = await tx.order.count();
-      const nextSequence = orderCount + 1;
-
-      // 2. Format Date (DDMMYY)
+      // 1. Format Date (DDMMYY)
       const now = new Date();
       const dd = String(now.getDate()).padStart(2, "0");
       const mm = String(now.getMonth() + 1).padStart(2, "0");
       const yy = String(now.getFullYear()).slice(-2);
       const dateStr = `${dd}${mm}${yy}`;
 
-      const finalOrderNumber = `SSD-${dateStr}-${nextSequence}`;
+      // 2. Find highest sequence used today to avoid unique collisions
+      const todaysOrders = await tx.order.findMany({
+        where: { orderNumber: { startsWith: `SSD-${dateStr}-` } },
+        select: { orderNumber: true },
+      });
+      let maxSeq = 0;
+      for (const existingOrder of todaysOrders) {
+        const parts = existingOrder.orderNumber.split("-");
+        const seq = parseInt(parts[parts.length - 1], 10);
+        if (!isNaN(seq) && seq > maxSeq) maxSeq = seq;
+      }
+
+      const finalOrderNumber = `SSD-${dateStr}-${maxSeq + 1}`;
 
       const order = await tx.order.create({
         data: {
           orderNumber: finalOrderNumber,
           wholesalerId: session.userId,
-          totalAmount: roundToTwo(totalAmount),
-          originalTotal: roundToTwo(originalTotal),
+          totalAmount: computedTotal,
+          originalTotal,
           status: "PENDING",
           items: {
-            create: items.map((item) => ({
-              productId: item.id,
-              quantity: item.quantity,
-              price: roundToTwo(item.price),
-              originalPrice: roundToTwo(item.originalPrice || item.price),
-              variantName: item.variantName,
-            })),
+            create: validatedItems,
           },
         },
         include: { wholesaler: true }

@@ -7,6 +7,7 @@ import toast from "react-hot-toast";
 
 import { useCloudinary } from "@/hooks/useCloudinary";
 import { compressAndResizeImage } from "@/lib/imageProcessor";
+import SmartImage from "@/components/SmartImage";
 
 export default function SubcategoryPage() {
   const { uploadToAllAccounts, uploading: isCloudSyncing } = useCloudinary();
@@ -160,7 +161,7 @@ export default function SubcategoryPage() {
                   <div key={sub.id} className="group relative bg-white p-6 rounded-[32px] border border-brand-primary/5 hover:border-brand-secondary/20 transition-all duration-500 hover:shadow-[0_20px_50px_-20px_rgba(0,0,0,0.08)]">
                     <div className="aspect-square w-full bg-brand-accent/30 rounded-2xl overflow-hidden mb-5 relative group-hover:scale-[1.02] transition-transform duration-500">
                       {sub.imageUrl ? (
-                        <img src={sub.imageUrl.startsWith('shree') ? `https://res.cloudinary.com/dumbddcvh/image/upload/${sub.imageUrl}` : sub.imageUrl} className="w-full h-full object-cover" />
+                        <SmartImage id={sub.imageUrl} alt={sub.name} className="w-full h-full object-cover" />
                       ) : (
                         <div className="flex items-center justify-center h-full bg-brand-primary/5">
                           <span className="font-serif font-black text-4xl text-brand-primary/20 tracking-tighter italic">SSD</span>
@@ -233,7 +234,7 @@ export default function SubcategoryPage() {
                   <div className="flex flex-col items-center gap-6">
                     {imagePreview || form.imageUrl ? (
                       <div className="relative group/img aspect-video w-full rounded-2xl overflow-hidden shadow-xl">
-                        <img src={imagePreview || (form.imageUrl.startsWith('shree') ? `https://res.cloudinary.com/dumbddcvh/image/upload/${form.imageUrl}` : form.imageUrl)} className="w-full h-full object-cover" />
+                        <SmartImage id={imagePreview || form.imageUrl} alt={form.name || 'Subcategory preview'} className="w-full h-full object-cover" />
                         <div className="absolute inset-0 bg-black/40 opacity-0 group-hover/img:opacity-100 transition-opacity flex items-center justify-center">
                           <button type="button" onClick={() => { setForm({ ...form, imageUrl: "" }); setSelectedFile(null); setImagePreview(""); }} className="bg-white/90 p-3 rounded-2xl text-red-500 font-bold text-xs flex items-center gap-2">
                             <Icon icon="solar:refresh-linear" /> Replace Entry

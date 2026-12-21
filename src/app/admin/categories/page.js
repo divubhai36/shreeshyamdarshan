@@ -8,6 +8,7 @@ import toast from "react-hot-toast";
 
 import { useCloudinary } from "@/hooks/useCloudinary";
 import { compressAndResizeImage } from "@/lib/imageProcessor";
+import SmartImage from "@/components/SmartImage";
 
 export default function Categories() {
   const { uploadToAllAccounts, uploading } = useCloudinary();
@@ -253,7 +254,7 @@ export default function Categories() {
                   <div key={cat.id} className="bg-white rounded-2xl shadow-sm border border-brand-primary/5 overflow-hidden group">
                     <div className="h-40 relative bg-brand-primary/5">
                       {cat.imageUrl ? (
-                        <img src={cat.imageUrl.startsWith('shree') ? `https://res.cloudinary.com/dumbddcvh/image/upload/${cat.imageUrl}` : cat.imageUrl} alt={cat.name} className="w-full h-full object-cover" />
+                        <SmartImage id={cat.imageUrl} alt={cat.name} className="w-full h-full object-cover" />
                       ) : (
                         <div className="w-full h-full flex items-center justify-center bg-brand-primary/5">
                           <span className="font-serif font-black text-4xl text-brand-primary/20 tracking-tighter italic">SSD</span>
@@ -357,7 +358,7 @@ export default function Categories() {
                     <div className="relative group aspect-2/1 bg-brand-primary/5 rounded-2xl overflow-hidden border-2 border-dashed border-brand-primary/10 hover:border-brand-secondary/50 transition-colors">
 
                       {imagePreview || form.imageUrl ? (
-                        <img src={imagePreview || (form.imageUrl.startsWith('shree') ? `https://res.cloudinary.com/dumbddcvh/image/upload/${form.imageUrl}` : form.imageUrl)} className="w-full h-full object-cover" />
+                        <SmartImage id={imagePreview || form.imageUrl} alt={form.name || 'Category preview'} className="w-full h-full object-cover" />
                       ) : (
                         <div className="absolute inset-0 flex flex-col items-center justify-center text-brand-primary/20">
                           <Icon icon="solar:gallery-upload-bold-duotone" className="w-10 h-10 mb-1" />

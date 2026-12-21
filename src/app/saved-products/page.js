@@ -4,6 +4,7 @@ import { useCart } from '@/context/CartContext';
 import { Icon } from '@iconify/react';
 import Link from 'next/link';
 import { motion, AnimatePresence } from 'framer-motion';
+import SmartImage from '@/components/SmartImage';
 
 export default function SavedProductsPage() {
   const { saved = [], toggleSave, addToCart, isAuthenticated } = useCart();
@@ -86,8 +87,8 @@ export default function SavedProductsPage() {
                     {/* Image Container */}
                     <div className="relative aspect-4/5 rounded-[48px] overflow-hidden bg-brand-accent shadow-sm hover:shadow-2xl transition-all duration-700">
                       <Link href={`/product/${product.id}`} className="block w-full h-full">
-                        <img 
-                          src={product.image || product.images?.[0]} 
+                        <SmartImage 
+                          id={product.image || product.images?.[0] || '/images/hero.webp'} 
                           className="w-full h-full object-cover transition-transform duration-1000 group-hover:scale-110" 
                           alt={product.name}
                         />

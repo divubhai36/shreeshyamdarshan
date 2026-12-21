@@ -2,7 +2,7 @@
 import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import { usePathname } from 'next/navigation';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { roundToTwo } from '@/lib/utils';
+import { getEffectiveProductPrice, roundToTwo } from '@/lib/utils';
 import { event as trackGAEvent } from '@/lib/analytics';
 
 const CartContext = createContext({
@@ -28,50 +28,80 @@ export function CartProvider({ children }) {
   const [saved, setSaved] = useState([]);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [isReady, setIsReady] = useState(false);
+  const cartRef = useRef([]);
+  const savedRef = useRef([]);
+  const pendingCartMutationsRef = useRef(0);
   const queryClient = useQueryClient();
   const pathname = usePathname();
 
-   // Check Auth & Revalidate Session
-   useEffect(() => {
-     const checkAuth = async () => {
-       const hasLoggedCookie = document.cookie.split(';').some((item) => item.trim().startsWith('ssd_wholesale_logged=true'));
-       
-       if (hasLoggedCookie) {
-         try {
-           const res = await fetch('/api/user/profile');
-           if (res.ok) {
-             const data = await res.json();
-             if (data.success) {
-               setIsAuthenticated(true);
-               localStorage.setItem('ssd_user', JSON.stringify(data.user));
-             }
-           } else if (res.status === 401) {
-             // Token expired or invalid
-             setIsAuthenticated(false);
-             document.cookie = "ssd_wholesale_logged=; path=/; expires=Thu, 01 Jan 1970 00:00:01 GMT;";
-             localStorage.removeItem('ssd_user');
-           }
-         } catch (err) {
-           // Network error, fall back to cookie until next check
-           setIsAuthenticated(true);
-         }
-       } else {
-         setIsAuthenticated(false);
-         localStorage.removeItem('ssd_user');
-       }
-     };
+  useEffect(() => {
+    cartRef.current = cart;
+  }, [cart]);
 
-     checkAuth();
-   }, [pathname]);
+  useEffect(() => {
+    savedRef.current = saved;
+  }, [saved]);
 
-   // Initial local storage load
-   useEffect(() => {
-     const savedCart = localStorage.getItem('ssd_cart');
-     const savedWishlist = localStorage.getItem('ssd_saved');
-     if (savedCart) try { setCart(JSON.parse(savedCart)); } catch (e) {}
-     if (savedWishlist) try { setSaved(JSON.parse(savedWishlist)); } catch (e) {}
-     setIsReady(true);
-   }, []);
+  // Check Auth & Revalidate Session
+  useEffect(() => {
+    const checkAuth = async () => {
+      const hasLoggedCookie = document.cookie
+        .split(';')
+        .some((item) => item.trim().startsWith('ssd_wholesale_logged=true'));
+
+      if (hasLoggedCookie) {
+        try {
+          const res = await fetch('/api/user/profile');
+          if (res.ok) {
+            const data = await res.json();
+            if (data.success) {
+              setIsAuthenticated(true);
+              localStorage.setItem('ssd_user', JSON.stringify(data.user));
+            }
+          } else if (res.status === 401) {
+            setIsAuthenticated(false);
+            document.cookie = "ssd_wholesale_logged=; path=/; expires=Thu, 01 Jan 1970 00:00:01 GMT;";
+            localStorage.removeItem('ssd_user');
+          }
+        } catch (err) {
+          setIsAuthenticated(true);
+        }
+      } else {
+        setIsAuthenticated(false);
+        localStorage.removeItem('ssd_user');
+      }
+    };
+
+    checkAuth();
+  }, [pathname]);
+
+  // Initial local storage load (scheduled asynchronously to avoid cascading effect renders)
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      const savedCart = localStorage.getItem('ssd_cart');
+      const savedWishlist = localStorage.getItem('ssd_saved');
+      if (savedCart) {
+        try {
+          const parsed = JSON.parse(savedCart);
+          if (Array.isArray(parsed)) {
+            cartRef.current = parsed;
+            setCart(parsed);
+          }
+        } catch (e) {}
+      }
+      if (savedWishlist) {
+        try {
+          const parsed = JSON.parse(savedWishlist);
+          if (Array.isArray(parsed)) {
+            savedRef.current = parsed;
+            setSaved(parsed);
+          }
+        } catch (e) {}
+      }
+      setIsReady(true);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, []);
 
   // Server Queries
   const { data: serverSaved } = useQuery({
@@ -84,7 +114,7 @@ export function CartProvider({ children }) {
     enabled: isAuthenticated,
   });
 
-  const { data: serverCart } = useQuery({
+  const { data: serverCart, isFetching: isFetchingCart } = useQuery({
     queryKey: ['user-cart'],
     queryFn: async () => {
       const res = await fetch('/api/user/cart');
@@ -94,13 +124,25 @@ export function CartProvider({ children }) {
     enabled: isAuthenticated,
   });
 
-  // Sync server data to local state when it arrives
+  // Sync server data to local state when idle (prevents stale responses overwriting rapid edits)
   useEffect(() => {
-    if (isAuthenticated && serverSaved) setSaved(serverSaved);
+    if (!isAuthenticated || !serverSaved) return;
+    const timer = setTimeout(() => {
+      savedRef.current = serverSaved;
+      setSaved(serverSaved);
+    }, 0);
+    return () => clearTimeout(timer);
   }, [serverSaved, isAuthenticated]);
 
   useEffect(() => {
-    if (isAuthenticated && serverCart) setCart(serverCart);
+    if (!isAuthenticated || !serverCart || pendingCartMutationsRef.current > 0) return;
+    const timer = setTimeout(() => {
+      if (pendingCartMutationsRef.current === 0) {
+        cartRef.current = serverCart;
+        setCart(serverCart);
+      }
+    }, 0);
+    return () => clearTimeout(timer);
   }, [serverCart, isAuthenticated]);
 
   // Handle local storage persistence
@@ -113,22 +155,32 @@ export function CartProvider({ children }) {
 
   // Mutations
   const cartMutation = useMutation({
-    mutationFn: async ({ productId, quantity, variantName, price, originalPrice, action }) => {
-      if (!isAuthenticated) return;
-      return fetch('/api/user/cart', {
+    mutationFn: async (payload) => {
+      if (!isAuthenticated) return null;
+      const res = await fetch('/api/user/cart', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ productId, quantity, variantName, price, originalPrice, action })
+        body: JSON.stringify(payload)
       });
+      if (!res.ok) {
+        throw new Error('Failed to sync cart');
+      }
+      return res.json();
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['user-cart'] });
+    onMutate: () => {
+      pendingCartMutationsRef.current += 1;
+    },
+    onSettled: () => {
+      pendingCartMutationsRef.current = Math.max(0, pendingCartMutationsRef.current - 1);
+      if (pendingCartMutationsRef.current === 0) {
+        queryClient.invalidateQueries({ queryKey: ['user-cart'] });
+      }
     }
   });
 
   const savedMutation = useMutation({
     mutationFn: async ({ productId, variantName }) => {
-      if (!isAuthenticated) return;
+      if (!isAuthenticated) return null;
       return fetch('/api/user/saved', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -140,145 +192,240 @@ export function CartProvider({ children }) {
     }
   });
 
-  const addToCart = React.useCallback((product, quantity = 1, variantName = null, variantPrice = null, originalPrice = null) => {
-    const existing = cart.find(item => item.id === product.id && item.variantName === variantName);
-    const finalQty = existing ? existing.quantity + quantity : quantity;
-    
-    const priceToUse = roundToTwo(variantPrice ?? product.price ?? 0);
-    const oldPrice = roundToTwo(originalPrice ?? product.mrp ?? product.price ?? 0);
+  const commitCart = React.useCallback((nextCart) => {
+    cartRef.current = nextCart;
+    setCart(nextCart);
+  }, []);
 
-    setCart(prev => {
-      if (existing) {
-        return prev.map(item => (item.id === product.id && item.variantName === variantName) ? { ...item, quantity: finalQty } : item);
-      }
-      return [...prev, { ...product, quantity: finalQty, price: priceToUse, originalPrice: oldPrice, variantName }];
-    });
-    
+  const addToCart = React.useCallback((product, quantity = 1, variantName = null, variantPrice = null, originalPrice = null) => {
+    const normalizedVariant = variantName || null;
+    const currentCart = cartRef.current;
+    const existing = currentCart.find(
+      (item) => item.id === product.id && (item.variantName || null) === normalizedVariant
+    );
+    const finalQty = existing ? existing.quantity + quantity : quantity;
+
+    const computed = getEffectiveProductPrice(product, normalizedVariant);
+    const priceToUse = roundToTwo(variantPrice ?? computed.price ?? 0);
+    const oldPrice = roundToTwo(originalPrice ?? computed.originalPrice ?? priceToUse);
+
+    let nextCart;
+    if (finalQty <= 0) {
+      nextCart = currentCart.filter(
+        (item) => !(item.id === product.id && (item.variantName || null) === normalizedVariant)
+      );
+    } else if (existing) {
+      nextCart = currentCart.map((item) =>
+        item.id === product.id && (item.variantName || null) === normalizedVariant
+          ? { ...item, ...product, quantity: finalQty, price: priceToUse, originalPrice: oldPrice, variantName: normalizedVariant }
+          : item
+      );
+    } else {
+      nextCart = [
+        ...currentCart,
+        { ...product, quantity: finalQty, price: priceToUse, originalPrice: oldPrice, variantName: normalizedVariant }
+      ];
+    }
+
+    commitCart(nextCart);
+
     if (isAuthenticated) {
-      cartMutation.mutate({ productId: product.id, quantity: finalQty, variantName, price: priceToUse, originalPrice: oldPrice });
+      cartMutation.mutate({
+        productId: product.id,
+        quantity: Math.max(0, finalQty),
+        variantName: normalizedVariant,
+        price: priceToUse,
+        originalPrice: oldPrice
+      });
     }
 
     if (quantity > 0) {
       trackGAEvent("add_to_cart", {
         currency: "INR",
-        value: priceToUse * quantity,
+        value: roundToTwo(priceToUse * quantity),
         items: [{
           item_id: product.id,
           item_name: product.name,
           price: priceToUse,
           quantity: quantity,
           item_category: product.category || "Unknown",
-          item_variant: variantName || "Default"
+          item_variant: normalizedVariant || "Default"
         }]
       });
     }
-  }, [cart, isAuthenticated, cartMutation]);
+  }, [isAuthenticated, cartMutation, commitCart]);
 
   const addMultipleToCart = React.useCallback((items) => {
-    setCart(prev => {
-      let nextCart = [...prev];
-      items.forEach(({ product, quantity, variantName, variantPrice, originalPrice }) => {
-        const priceToUse = roundToTwo(variantPrice ?? product.price ?? 0);
-        const oldPrice = roundToTwo(originalPrice ?? product.mrp ?? product.price ?? 0);
-        const existingIdx = nextCart.findIndex(item => item.id === product.id && item.variantName === variantName);
-        if (existingIdx > -1) {
-          nextCart[existingIdx] = { ...nextCart[existingIdx], quantity: nextCart[existingIdx].quantity + quantity };
-        } else {
-          nextCart.push({ ...product, quantity, price: priceToUse, originalPrice: oldPrice, variantName });
-        }
-      });
-      return nextCart;
+    const nextCart = [...cartRef.current];
+    const bulkPayload = [];
+
+    items.forEach(({ product, quantity, variantName, variantPrice, originalPrice }) => {
+      const normalizedVariant = variantName || null;
+      const computed = getEffectiveProductPrice(product, normalizedVariant);
+      const priceToUse = roundToTwo(variantPrice ?? computed.price ?? 0);
+      const oldPrice = roundToTwo(originalPrice ?? computed.originalPrice ?? priceToUse);
+      const existingIdx = nextCart.findIndex(
+        (item) => item.id === product.id && (item.variantName || null) === normalizedVariant
+      );
+      if (existingIdx > -1) {
+        nextCart[existingIdx] = {
+          ...nextCart[existingIdx],
+          quantity: nextCart[existingIdx].quantity + quantity,
+          price: priceToUse,
+          originalPrice: oldPrice
+        };
+      } else if (quantity > 0) {
+        nextCart.push({
+          ...product,
+          quantity,
+          price: priceToUse,
+          originalPrice: oldPrice,
+          variantName: normalizedVariant
+        });
+      }
+      if (quantity > 0) {
+        bulkPayload.push({
+          productId: product.id,
+          quantity,
+          variantName: normalizedVariant,
+          price: priceToUse,
+          originalPrice: oldPrice
+        });
+      }
     });
 
-    if (isAuthenticated) {
-      items.forEach(item => {
-        cartMutation.mutate({ 
-          productId: item.product.id, 
-          quantity: item.quantity, 
-          variantName: item.variantName, 
-          price: item.variantPrice || item.product.price, 
-          originalPrice: item.originalPrice || item.product.mrp || item.product.price 
-        });
-      });
+    commitCart(nextCart);
+
+    if (isAuthenticated && bulkPayload.length > 0) {
+      cartMutation.mutate({ action: "BULK_ADD", items: bulkPayload });
     }
 
-    const gaItems = items.filter(item => item.quantity > 0).map(item => {
-      const priceToUse = roundToTwo(item.variantPrice ?? item.product.price ?? 0);
-      return {
-        item_id: item.product.id,
-        item_name: item.product.name,
-        price: priceToUse,
-        quantity: item.quantity,
-        item_category: item.product.category || "Unknown",
-        item_variant: item.variantName || "Default"
-      };
-    });
+    const gaItems = items
+      .filter((item) => item.quantity > 0)
+      .map((item) => {
+        const computed = getEffectiveProductPrice(item.product, item.variantName || null);
+        const priceToUse = roundToTwo(item.variantPrice ?? computed.price ?? 0);
+        return {
+          item_id: item.product.id,
+          item_name: item.product.name,
+          price: priceToUse,
+          quantity: item.quantity,
+          item_category: item.product.category || "Unknown",
+          item_variant: item.variantName || "Default"
+        };
+      });
 
     if (gaItems.length > 0) {
-      const totalVal = gaItems.reduce((acc, item) => acc + (item.price * item.quantity), 0);
+      const totalVal = roundToTwo(gaItems.reduce((acc, item) => acc + item.price * item.quantity, 0));
       trackGAEvent("add_to_cart", {
         currency: "INR",
         value: totalVal,
         items: gaItems
       });
     }
-  }, [isAuthenticated, cartMutation]);
+  }, [isAuthenticated, cartMutation, commitCart]);
 
   const removeFromCart = React.useCallback((id, variantName = null) => {
-    setCart(prev => prev.filter(item => !(item.id === id && item.variantName === variantName)));
-    if (isAuthenticated) cartMutation.mutate({ productId: id, quantity: 0, variantName, price: 0, originalPrice: 0 });
-  }, [isAuthenticated, cartMutation]);
+    const normalizedVariant = variantName || null;
+    const nextCart = cartRef.current.filter(
+      (item) => !(item.id === id && (item.variantName || null) === normalizedVariant)
+    );
+    commitCart(nextCart);
+    if (isAuthenticated) {
+      cartMutation.mutate({
+        productId: id,
+        quantity: 0,
+        variantName: normalizedVariant,
+        price: 0,
+        originalPrice: 0
+      });
+    }
+  }, [isAuthenticated, cartMutation, commitCart]);
 
   const updateQuantity = React.useCallback((id, variantName, quantity) => {
-    if (quantity < 1) return removeFromCart(id, variantName);
-    let itemPrice = 0;
-    let itemOriginalPrice = 0;
-    setCart(prev => prev.map(item => {
-      if (item.id === id && item.variantName === variantName) {
-        itemPrice = item.price;
-        itemOriginalPrice = item.originalPrice;
-        return { ...item, quantity };
-      }
-      return item;
-    }));
-    if (isAuthenticated) cartMutation.mutate({ productId: id, quantity, variantName, price: itemPrice, originalPrice: itemOriginalPrice });
-  }, [isAuthenticated, cartMutation, removeFromCart]);
+    const normalizedVariant = variantName || null;
+    if (quantity < 1) return removeFromCart(id, normalizedVariant);
+
+    const currentCart = cartRef.current;
+    const existingItem = currentCart.find(
+      (item) => item.id === id && (item.variantName || null) === normalizedVariant
+    );
+    if (!existingItem) return;
+
+    const itemPrice = roundToTwo(existingItem.price ?? 0);
+    const itemOriginalPrice = roundToTwo(existingItem.originalPrice ?? itemPrice);
+
+    const nextCart = currentCart.map((item) =>
+      item.id === id && (item.variantName || null) === normalizedVariant
+        ? { ...item, quantity }
+        : item
+    );
+    commitCart(nextCart);
+
+    if (isAuthenticated) {
+      cartMutation.mutate({
+        productId: id,
+        quantity,
+        variantName: normalizedVariant,
+        price: itemPrice,
+        originalPrice: itemOriginalPrice
+      });
+    }
+  }, [isAuthenticated, cartMutation, removeFromCart, commitCart]);
 
   const clearCart = React.useCallback(() => {
-    setCart([]);
-    if (isAuthenticated) cartMutation.mutate({ productId: null, quantity: 0, variantName: null, price: 0, originalPrice: 0, action: "CLEAR_CART" });
-  }, [isAuthenticated, cartMutation]);
+    commitCart([]);
+    if (isAuthenticated) {
+      cartMutation.mutate({
+        productId: null,
+        quantity: 0,
+        variantName: null,
+        price: 0,
+        originalPrice: 0,
+        action: "CLEAR_CART"
+      });
+    }
+  }, [isAuthenticated, cartMutation, commitCart]);
 
   const toggleSave = React.useCallback((product, variantName = null) => {
     const vName = variantName || product.variantName || null;
-    const isSaved = saved.some(item => item.id === product.id && item.variantName === vName);
-    if (isSaved) {
-      setSaved(prev => prev.filter(item => !(item.id === product.id && item.variantName === vName)));
-    } else {
-      setSaved(prev => [{ ...product, variantName: vName }, ...prev]);
-    }
+    const currentSaved = savedRef.current;
+    const isSaved = currentSaved.some((item) => item.id === product.id && (item.variantName || null) === vName);
+    const nextSaved = isSaved
+      ? currentSaved.filter((item) => !(item.id === product.id && (item.variantName || null) === vName))
+      : [{ ...product, variantName: vName }, ...currentSaved];
+
+    savedRef.current = nextSaved;
+    setSaved(nextSaved);
 
     if (isAuthenticated) {
       savedMutation.mutate({ productId: product.id, variantName: vName });
     }
-  }, [saved, isAuthenticated, savedMutation]);
+  }, [isAuthenticated, savedMutation]);
 
-  const isProductSaved = React.useCallback((id, variantName = null) => 
-    saved.some(item => item.id === id && (variantName ? item.variantName === variantName : true)),
+  const isProductSaved = React.useCallback(
+    (id, variantName = null) =>
+      saved.some((item) => item.id === id && (variantName ? item.variantName === variantName : true)),
     [saved]
   );
 
-  const cartTotal = React.useMemo(() => roundToTwo(cart.reduce((sum, item) => sum + (item.price * item.quantity), 0)), [cart]);
-  const originalCartTotal = React.useMemo(() => roundToTwo(cart.reduce((sum, item) => sum + ((item.originalPrice || item.price) * item.quantity), 0)), [cart]);
+  const cartTotal = React.useMemo(
+    () => roundToTwo(cart.reduce((sum, item) => sum + (Number(item.price) || 0) * item.quantity, 0)),
+    [cart]
+  );
+  const originalCartTotal = React.useMemo(
+    () => roundToTwo(cart.reduce((sum, item) => sum + (Number(item.originalPrice ?? item.price) || 0) * item.quantity, 0)),
+    [cart]
+  );
   const cartCount = React.useMemo(() => cart.reduce((sum, item) => sum + item.quantity, 0), [cart]);
-  const productCount = React.useMemo(() => new Set(cart.map(item => item.id)).size, [cart]);
+  const productCount = React.useMemo(() => new Set(cart.map((item) => item.id)).size, [cart]);
 
-  const value = React.useMemo(() => ({ 
+  const value = React.useMemo(() => ({
     cart, addToCart, addMultipleToCart, removeFromCart, updateQuantity, clearCart, cartTotal, originalCartTotal, cartCount, productCount,
-    saved, toggleSave, isProductSaved, isAuthenticated, isLoading: !isReady 
+    saved, toggleSave, isProductSaved, isAuthenticated, isLoading: !isReady || (isAuthenticated && !serverCart && isFetchingCart)
   }), [
     cart, addToCart, addMultipleToCart, removeFromCart, updateQuantity, clearCart, cartTotal, originalCartTotal, cartCount, productCount,
-    saved, toggleSave, isProductSaved, isAuthenticated, isReady
+    saved, toggleSave, isProductSaved, isAuthenticated, isReady, serverCart, isFetchingCart
   ]);
 
   return (
