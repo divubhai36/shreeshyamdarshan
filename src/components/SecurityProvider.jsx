@@ -32,7 +32,7 @@ export default function SecurityProvider() {
       // F12 key
       if (e.keyCode === 123) {
         e.preventDefault();
-        showAlert();
+        // showAlert();
         return false;
       }
 

@@ -10,6 +10,7 @@ import { roundToTwo } from "@/lib/utils";
 import Link from "next/link";
 import { useCloudinary } from "@/hooks/useCloudinary";
 import { compressAndResizeImage } from "@/lib/imageProcessor";
+import SmartImage from "@/components/SmartImage";
 import { deleteFromAllAccounts } from "@/lib/cloudinary";
 
 export default function ProductsPage() {
@@ -396,7 +397,7 @@ export default function ProductsPage() {
                                 <div className="flex items-center gap-4 min-w-0 flex-1">
                                     <div className="w-14 h-14 bg-brand-primary/5 rounded-xl overflow-hidden shrink-0 border border-brand-primary/5">
                                         {p.images[0] ? (
-                                            <img src={p.images[0].startsWith('shree') ? `https://res.cloudinary.com/dumbddcvh/image/upload/${p.images[0]}` : p.images[0]} className="w-full h-full object-cover brightness-95 group-hover:brightness-100 transition-all" />
+                                            <SmartImage id={p.images[0]} alt={p.name} className="w-full h-full object-cover brightness-95 group-hover:brightness-100 transition-all" />
                                         ) : (
                                             <div className="flex items-center justify-center h-full"><Icon icon="lucide:image" className="opacity-20 w-6 h-6" /></div>
                                         )}
@@ -1187,7 +1188,7 @@ export default function ProductsPage() {
                                                         {/* Existing Images */}
                                                         {form.images.map((img, i) => (
                                                             <div key={`ex-${i}`} className="aspect-[3/4] rounded-2xl overflow-hidden border border-black/5 relative group shadow-sm transition-transform hover:scale-105">
-                                                                <img src={img.startsWith('shree') ? `https://res.cloudinary.com/dumbddcvh/image/upload/${img}` : img} className="w-full h-full object-cover" />
+                                                                <SmartImage id={img} alt={`${form.name || 'Product'} ${i + 1}`} className="w-full h-full object-cover" />
                                                                 <button type="button" onClick={() => {
                                                                     setDeletedMedia(prev => [...prev, { id: img, type: 'image' }]);
                                                                     setForm({ ...form, images: form.images.filter((_, idx) => idx !== i) });

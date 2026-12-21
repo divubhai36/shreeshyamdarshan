@@ -7,6 +7,7 @@ import { useRouter } from 'next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
 import toast from 'react-hot-toast';
 import { useAnalytics } from '@/hooks/useAnalytics';
+import SmartImage from '@/components/SmartImage';
 
 
 export default function CheckoutPage() {
@@ -116,7 +117,7 @@ export default function CheckoutPage() {
                   {cart.map((item) => (
                     <div key={item.id} className="flex items-center gap-4 border-b border-brand-primary/5 pb-6 last:border-0 last:pb-0">
                       <div className="w-16 h-20 bg-brand-accent rounded-xl overflow-hidden border border-brand-primary/10">
-                        <img src={item.image} className="w-full h-full object-cover" />
+                        <SmartImage id={item.image || item.images?.[0] || '/images/hero.webp'} alt={item.name} className="w-full h-full object-cover" />
                       </div>
                       <div className="flex-grow">
                         <p className="font-bold text-brand-primary text-sm line-clamp-1">{item.name}</p>

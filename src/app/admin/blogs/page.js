@@ -3,6 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { Icon } from '@iconify/react';
 import toast from 'react-hot-toast';
 import { getBlogs, createBlog, updateBlog, deleteBlog } from '../../actions/blogActions';
+import SmartImage from '@/components/SmartImage';
 
 export default function AdminBlogs() {
     const [blogs, setBlogs] = useState([]);
@@ -105,7 +106,7 @@ export default function AdminBlogs() {
                         <div key={blog.id} className="bg-white border border-brand-primary/5 rounded-[32px] p-6 flex items-center justify-between group hover:shadow-xl transition-all">
                             <div className="flex items-center gap-6">
                                 <div className="w-16 h-16 bg-brand-primary/5 rounded-2xl overflow-hidden">
-                                    <img src={blog.image || '/images/hero.webp'} alt="" className="w-full h-full object-cover" />
+                                    <SmartImage id={blog.image || '/images/hero.webp'} alt={blog.title || 'Blog'} className="w-full h-full object-cover" />
                                 </div>
                                 <div>
                                     <h3 className="font-bold text-brand-primary">{blog.title}</h3>

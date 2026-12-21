@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useCart } from '@/context/CartContext';
 import Link from 'next/link';
+import SmartImage from '@/components/SmartImage';
 
 export default function SavedPage() {
   const { saved = [], toggleSave, addToCart, isAuthenticated, isLoading } = useCart();
@@ -110,8 +111,8 @@ export default function SavedPage() {
                  >
 
                     <Link href={`/product/${product.id}`} className="aspect-square block overflow-hidden bg-brand-accent/30 relative">
-                       <img
-                        src={product.image || product.images?.[0]}
+                       <SmartImage
+                        id={product.image || product.images?.[0] || '/images/hero.webp'}
                         className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-1000"
                         alt={product.name}
                        />

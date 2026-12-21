@@ -5,6 +5,8 @@ import { getOrders, updateOrderStatus } from "../actions";
 import CustomSelect from "@/components/CustomSelect";
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
+import SmartImage, { resolveAssetUrl } from "@/components/SmartImage";
+import { roundToTwo } from "@/lib/utils";
 
 const STATUS_COLORS = {
   PENDING: "bg-amber-50 text-amber-600 border-amber-200",
@@ -25,22 +27,28 @@ export default function OrdersPage() {
     const primaryColor = [26, 67, 50]; // #1a4332
     const secondaryColor = [197, 160, 89]; // #c5a059
 
-    // Helper to convert image URL to Base64
-    const getBase64Image = (url) => {
-      return new Promise((resolve) => {
-        const img = new Image();
-        img.crossOrigin = "Anonymous";
-        img.src = url;
-        img.onload = () => {
-          const canvas = document.createElement("canvas");
-          canvas.width = img.width;
-          canvas.height = img.height;
-          const ctx = canvas.getContext("2d");
-          ctx.drawImage(img, 0, 0);
-          resolve(canvas.toDataURL("image/jpeg", 0.7));
-        };
-        img.onerror = () => resolve(null);
-      });
+    // Helper to convert image ID/URL to Base64
+    const getBase64Image = async (rawId) => {
+      try {
+        const url = await resolveAssetUrl(rawId || '/images/hero.webp', 'image');
+        if (!url) return null;
+        return await new Promise((resolve) => {
+          const img = new Image();
+          img.crossOrigin = "Anonymous";
+          img.src = url;
+          img.onload = () => {
+            const canvas = document.createElement("canvas");
+            canvas.width = img.width;
+            canvas.height = img.height;
+            const ctx = canvas.getContext("2d");
+            ctx.drawImage(img, 0, 0);
+            resolve(canvas.toDataURL("image/jpeg", 0.7));
+          };
+          img.onerror = () => resolve(null);
+        });
+      } catch {
+        return null;
+      }
     };
 
     // Pre-load all item images
@@ -582,63 +590,70 @@ export default function OrdersPage() {
             </aside>
 
             {/* Right Panel: Expanded Product List */}
-            <section className="flex-1 p-6 lg:p-8 overflow-y-auto custom-scrollbar bg-brand-primary/1">
-              <div className="max-w-5xl mx-auto space-y-6">
-                <div className="flex items-center justify-between py-3 border-b border-brand-primary/5 mb-6">
-                  <h3 className="text-sm font-black text-brand-primary uppercase tracking-[0.3em]">Order Product List</h3>
-                  <div className="flex items-center gap-3 px-4 py-2 bg-brand-secondary/5 rounded-2xl border border-brand-secondary/10">
-                    <Icon icon="solar:box-minimalistic-bold-duotone" className="w-5 h-5 text-brand-secondary" />
-                    <span className="text-[10px] font-black text-brand-secondary uppercase tracking-widest">Packing Helper</span>
+            <section className="flex-1 p-3.5 sm:p-5 lg:p-6 overflow-y-auto custom-scrollbar bg-brand-primary/1">
+              <div className="max-w-5xl mx-auto space-y-3 sm:space-y-4">
+                <div className="flex items-center justify-between gap-3 py-2 border-b border-brand-primary/5">
+                  <h3 className="text-xs sm:text-sm font-black text-brand-primary uppercase tracking-[0.2em] sm:tracking-[0.3em]">Order Product List</h3>
+                  <div className="flex items-center gap-2 px-3 py-1.5 bg-brand-secondary/5 rounded-xl border border-brand-secondary/10 shrink-0">
+                    <Icon icon="solar:box-minimalistic-bold-duotone" className="w-4 h-4 text-brand-secondary" />
+                    <span className="text-[9px] sm:text-[10px] font-black text-brand-secondary uppercase tracking-widest">Packing Helper</span>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 gap-4 pb-20">
+                <div className="grid grid-cols-1 gap-2.5 sm:gap-3 pb-16">
                   {viewOrder.items.map((item, idx) => (
-                    <div key={idx} className="flex items-center p-4 bg-white rounded-[24px] border border-brand-primary/5 hover:border-brand-secondary/30 transition-all gap-6 shadow-sm hover:shadow-lg group">
+                    <div key={idx} className="flex items-start sm:items-center p-2.5 sm:p-3 bg-white rounded-2xl border border-brand-primary/8 hover:border-brand-secondary/30 transition-all gap-3 sm:gap-3.5 shadow-sm hover:shadow-md group min-w-0">
                       {/* Product Visual */}
-                      <div className="w-20 h-20 rounded-xl overflow-hidden bg-brand-primary/5 border border-brand-primary/5 shrink-0 shadow-inner group-hover:scale-105 transition-transform duration-500">
-                        <img src={item.product?.images?.[0] || '/images/hero.webp'} alt={item.product?.name} className="w-full h-full object-cover" />
+                      <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl overflow-hidden bg-brand-primary/5 border border-brand-primary/5 shrink-0 shadow-inner">
+                        <SmartImage id={item.product?.images?.[0] || '/images/hero.webp'} alt={item.product?.name || 'Product'} className="w-full h-full object-cover" />
                       </div>
 
-                      {/* Details Center */}
+                      {/* Details */}
                       <div className="flex-1 min-w-0">
-                        <div className="flex flex-col sm:flex-row sm:items-center gap-3 mb-2">
-                          <h4 className="font-serif font-bold text-brand-primary text-base truncate">{item.product?.name}</h4>
-                          <div className="flex items-center gap-2">
-                             <span className="px-3 py-1 bg-brand-primary/5 text-brand-primary text-[9px] font-black uppercase tracking-widest rounded-lg border border-brand-primary/5">ID: {item.product?.productId || 'N/A'}</span>
-                             {item.variantName && (
-                               <span className="px-3 py-1 bg-brand-secondary text-white text-[9px] font-black uppercase tracking-widest rounded-lg shadow-lg">VARIANT: {item.variantName}</span>
-                             )}
+                        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 sm:gap-3 mb-2">
+                          <h4 className="font-serif font-bold text-brand-primary text-sm sm:text-base leading-snug line-clamp-2 sm:truncate min-w-0">
+                            {item.product?.name}
+                          </h4>
+                          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                            <span className="px-2 py-0.5 bg-brand-primary/5 text-brand-primary text-[9px] font-black uppercase tracking-wider rounded-md border border-brand-primary/8 whitespace-nowrap">
+                              ID: {item.product?.productId || 'N/A'}
+                            </span>
+                            {item.variantName && (
+                              <span className="px-2 py-0.5 bg-brand-secondary text-white text-[9px] font-black uppercase tracking-wider rounded-md whitespace-nowrap">
+                                {item.variantName}
+                              </span>
+                            )}
                           </div>
                         </div>
 
-                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
-                          <div>
-                            <p className="text-[9px] font-black text-brand-primary/20 uppercase tracking-widest mb-1.5">Rate Multiplier</p>
-                            <div className="flex items-baseline gap-2">
-                              <span className="text-base font-bold text-brand-primary tracking-tight">₹{item.price.toLocaleString()}</span>
+                        <div className="grid grid-cols-3 gap-2 sm:gap-4 pt-2 border-t border-brand-primary/5 items-end">
+                          <div className="min-w-0">
+                            <p className="text-[8px] sm:text-[9px] font-black text-brand-primary/30 uppercase tracking-wider mb-0.5">Rate</p>
+                            <div className="flex flex-col sm:flex-row sm:items-baseline sm:gap-1.5 leading-tight">
+                              <span className="text-xs sm:text-sm font-bold text-brand-primary tracking-tight whitespace-nowrap">₹{roundToTwo(item.price).toLocaleString()}</span>
                               {item.originalPrice > item.price && (
-                                <span className="text-xs text-brand-primary/20 line-through font-bold">₹{item.originalPrice.toLocaleString()}</span>
+                                <span className="text-[10px] sm:text-xs text-brand-primary/25 line-through font-bold whitespace-nowrap">₹{roundToTwo(item.originalPrice).toLocaleString()}</span>
                               )}
                             </div>
                           </div>
-                          <div>
-                            <p className="text-[9px] font-black text-brand-primary/20 uppercase tracking-widest mb-1.5">Allocation</p>
-                            <p className="text-lg font-black text-brand-primary leading-none">
+
+                          <div className="min-w-0 text-center sm:text-left">
+                            <p className="text-[8px] sm:text-[9px] font-black text-brand-primary/30 uppercase tracking-wider mb-0.5">Qty</p>
+                            <p className="text-xs sm:text-base font-black text-brand-primary leading-tight whitespace-nowrap">
                               {item.product?.unit?.toLowerCase() === "dozen" ? item.quantity / 12 : item.quantity}
-                              <span className="text-xs lowercase italic font-normal opacity-40 ml-1">{item.product?.unit?.toLowerCase() || 'pcs'}</span>
+                              <span className="text-[10px] sm:text-xs lowercase italic font-normal opacity-50 ml-0.5">
+                                {item.product?.unit?.toLowerCase() || 'pcs'}
+                              </span>
                             </p>
                           </div>
-                          <div className="col-span-2 sm:col-span-1 border-t sm:border-t-0 sm:border-l border-brand-primary/5 pt-2 sm:pt-0 sm:pl-6 text-right sm:text-left">
-                            <p className="text-[9px] font-black text-brand-secondary uppercase tracking-widest mb-1">Sub Total</p>
-                            <p className="text-lg font-black text-brand-secondary tracking-tighter leading-none">₹{(item.quantity * item.price).toLocaleString()}</p>
+
+                          <div className="min-w-0 text-right sm:border-l sm:border-brand-primary/5 sm:pl-4">
+                            <p className="text-[8px] sm:text-[9px] font-black text-brand-secondary uppercase tracking-wider mb-0.5">Sub Total</p>
+                            <p className="text-sm sm:text-base font-black text-brand-secondary tracking-tight leading-tight whitespace-nowrap">
+                              ₹{roundToTwo(item.quantity * item.price).toLocaleString()}
+                            </p>
                           </div>
                         </div>
-                      </div>
-
-                      {/* Verification Checkmark (Optional UX) */}
-                      <div className="flex items-center justify-center w-12 h-12 rounded-2xl bg-brand-primary/5 border border-brand-primary/5 text-brand-primary/20 opacity-0 group-hover:opacity-100 transition-opacity">
-                         <Icon icon="solar:check-circle-bold-duotone" className="w-6 h-6" />
                       </div>
                     </div>
                   ))}

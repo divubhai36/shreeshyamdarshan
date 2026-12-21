@@ -4,6 +4,7 @@ import { Icon } from '@iconify/react';
 import { useRouter } from 'next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
 import toast from 'react-hot-toast';
+import SmartImage from '@/components/SmartImage';
 
 const STATUS_COLORS = {
   PENDING: "bg-amber-50 text-amber-600 border-amber-200",
@@ -210,7 +211,7 @@ export default function MyAccount() {
                                 {order.items.map((item, idx) => (
                                   <div key={idx} className="flex gap-4 items-center bg-brand-accent/30 p-4 rounded-2xl border border-brand-primary/5">
                                      <div className="w-10 h-10 rounded-lg overflow-hidden shrink-0 border border-brand-primary/10">
-                                        <img src={item.product?.images?.[0] || '/images/hero.webp'} className="w-full h-full object-cover" />
+                                        <SmartImage id={item.product?.images?.[0] || '/images/hero.webp'} alt={item.product?.name || 'Product'} className="w-full h-full object-cover" />
                                      </div>
                                      <div className="text-left">
                                         <p className="text-[10px] font-bold text-brand-primary leading-tight line-clamp-1">{item.product?.name}</p>
